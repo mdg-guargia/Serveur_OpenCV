@@ -1,0 +1,306 @@
+cat << 'EOF' > /opt/Opencv_socket_server_client/static/index.html
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Edge Dashboard</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin=""/>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+            background: #0f1419; color: #e5e5e5; min-height: 100vh; padding: 24px;
+        }
+        .container { max-width: 1400px; margin: 0 auto; }
+        header {
+            display: flex; align-items: center; justify-content: space-between;
+            margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid #2a3441;
+        }
+        h1 { font-size: 1.5rem; font-weight: 600; }
+        .live-indicator {
+            display: inline-flex; align-items: center; gap: 8px;
+            padding: 6px 12px; background: #1a2530; border-radius: 20px; font-size: 0.85rem;
+        }
+        .live-dot { width: 8px; height: 8px; background: #ef4444; border-radius: 50%; animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+        .grid {
+            display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start;
+        }
+        @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+
+        .panel-title {
+            font-size: 0.9rem; color: #888; font-weight: 600;
+            margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.05em;
+            display: flex; justify-content: space-between; align-items: center;
+        }
+        .audio-status {
+            font-size: 0.75rem; color: #666; font-weight: 500; text-transform: none;
+            letter-spacing: 0;
+        }
+        .audio-status.on { color: #34d058; }
+
+        .video-wrapper {
+            background: #000; border-radius: 12px; overflow: hidden;
+            box-shadow: 0 4px 24px rgba(0,0,0,0.5);
+        }
+        .video-wrapper img { display: block; width: 100%; height: auto; background: #000; }
+
+        .map-wrapper { background: #1a2530; border-radius: 12px; overflow: hidden; position: relative; }
+        #map { height: 480px; background: #1a2530; }
+        .map-overlay {
+            position: absolute; bottom: 12px; left: 12px;
+            background: rgba(15, 20, 25, 0.85); backdrop-filter: blur(4px);
+            border-radius: 6px; padding: 8px 12px;
+            font-size: 0.8rem; color: #aaa; font-family: monospace;
+            z-index: 1000; pointer-events: none;
+        }
+        .map-overlay.invalid { color: #ef4444; }
+
+        .controls {
+            margin-top: 24px;
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px;
+        }
+        .btn {
+            padding: 14px 16px; background: #1a2530; border: 1px solid #2a3441;
+            border-radius: 8px; color: #e5e5e5; font-size: 0.95rem; cursor: pointer;
+            text-align: left; transition: all 0.15s; user-select: none; font-family: inherit;
+        }
+        .btn:hover { background: #243140; border-color: #3a4554; transform: translateY(-1px); }
+        .btn:active, .btn.active { background: #2f80ed; border-color: #2f80ed; transform: translateY(0); }
+        .btn.audio-on { background: #1c5e2c; border-color: #34d058; }
+        .btn .label { font-weight: 600; display: block; }
+        .btn .hint { font-size: 0.75rem; color: #888; }
+        .btn.audio-on .hint { color: rgba(255,255,255,0.85); }
+
+        #toast {
+            position: fixed; bottom: 24px; right: 24px;
+            background: #1a2530; border: 1px solid #2a3441; border-radius: 8px;
+            padding: 12px 18px; font-size: 0.9rem;
+            opacity: 0; transition: opacity 0.3s; pointer-events: none; z-index: 9999;
+        }
+        #toast.show { opacity: 1; }
+        #toast.ok  { border-color: #34d058; }
+        #toast.err { border-color: #ef4444; }
+
+        footer {
+            margin-top: 32px; padding-top: 16px; border-top: 1px solid #2a3441;
+            font-size: 0.8rem; color: #555; text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>📹 Edge Dashboard</h1>
+            <span class="live-indicator"><span class="live-dot"></span>LIVE</span>
+        </header>
+
+        <div class="grid">
+            <div>
+                <div class="panel-title">
+                    <span>Flux caméra</span>
+                    <span id="audioStatus" class="audio-status">son désactivé</span>
+                </div>
+                <div class="video-wrapper">
+                    <img src="/stream" alt="Flux caméra en direct"/>
+                </div>
+            </div>
+
+            <div>
+                <div class="panel-title"><span>Position GPS</span></div>
+                <div class="map-wrapper">
+                    <div id="map"></div>
+                    <div id="gpsInfo" class="map-overlay invalid">en attente de GPS…</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="controls">
+            <button id="btnAudio" class="btn" onclick="toggleAudio(this)">
+                <span class="label">🔊 Activer le son</span>
+                <span class="hint">Web Audio (autoplay nécessite un clic)</span>
+            </button>
+            <button class="btn" onclick="sendCmd(this, 'flip')">
+                <span class="label">🔄 Flip caméra</span>
+                <span class="hint">Bascule avant ↔ arrière</span>
+            </button>
+            <button class="btn" onclick="sendCmd(this, 'torch')">
+                <span class="label">💡 Torche</span>
+                <span class="hint">Allume/éteint la lampe</span>
+            </button>
+            <button class="btn" onclick="centerMap()">
+                <span class="label">📍 Recentrer carte</span>
+                <span class="hint">Sur dernière position GPS</span>
+            </button>
+        </div>
+
+        <footer>Edge Computing — dashboard ↔ OpenCV ↔ mobile</footer>
+    </div>
+
+    <div id="toast"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+    <script>
+    // ───── Carte Leaflet ─────
+    const map = L.map('map').setView([48.8566, 2.3522], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '© OpenStreetMap', maxZoom: 19,
+    }).addTo(map);
+
+    let marker = null, lastFix = null, firstFixCentered = false;
+
+    function updateMap(g) {
+        const info = document.getElementById('gpsInfo');
+        if (!g.valid) {
+            info.textContent = 'en attente de GPS…';
+            info.classList.add('invalid'); return;
+        }
+        info.classList.remove('invalid');
+        info.textContent = `lat ${g.lat.toFixed(6)} · lon ${g.lon.toFixed(6)}`;
+        const pos = [g.lat, g.lon];
+        if (!marker) marker = L.marker(pos).addTo(map);
+        else marker.setLatLng(pos);
+        if (!firstFixCentered) { map.setView(pos, 17); firstFixCentered = true; }
+        lastFix = g;
+    }
+
+    async function pollGps() {
+        try {
+            const res = await fetch('/api/gps', { cache: 'no-store' });
+            updateMap(await res.json());
+        } catch (e) { console.error('pollGps:', e); }
+    }
+    setInterval(pollGps, 2000); pollGps();
+
+    function centerMap() {
+        if (lastFix && lastFix.valid) {
+            map.setView([lastFix.lat, lastFix.lon], 17);
+            toast('✓ carte recentrée', 'ok');
+        } else toast('✗ aucune position GPS reçue', 'err');
+    }
+
+    // ───── Audio streaming (Web Audio API) ─────
+    let audioCtx = null;
+    let audioReader = null;
+    let audioRunning = false;
+    let nextPlayTime = 0;
+    let leftoverByte = null;       // si le chunk reçu a un nombre d'octets impair
+
+    async function toggleAudio(btn) {
+        if (audioRunning) { stopAudio(btn); return; }
+        await startAudio(btn);
+    }
+
+    async function startAudio(btn) {
+        try {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+            // Some browsers create the context suspended. resume() requires a user gesture.
+            await audioCtx.resume();
+        } catch (e) {
+            toast('✗ AudioContext: ' + e.message, 'err'); return;
+        }
+        nextPlayTime = audioCtx.currentTime + 0.15;  // petit buffer initial
+        audioRunning = true;
+        btn.classList.add('audio-on');
+        btn.querySelector('.label').textContent = '🔇 Couper le son';
+        btn.querySelector('.hint').textContent  = 'streaming en cours';
+        document.getElementById('audioStatus').textContent = 'son actif';
+        document.getElementById('audioStatus').classList.add('on');
+
+        try {
+            const res = await fetch('/audio.pcm');
+            audioReader = res.body.getReader();
+            while (audioRunning) {
+                const { value, done } = await audioReader.read();
+                if (done) break;
+                if (value && value.byteLength > 0) handleChunk(value);
+            }
+        } catch (e) {
+            console.error('audio stream:', e);
+            toast('✗ flux audio interrompu', 'err');
+        }
+        stopAudio(btn);
+    }
+
+    function stopAudio(btn) {
+        audioRunning = false;
+        if (audioReader) {
+            try { audioReader.cancel(); } catch {}
+            audioReader = null;
+        }
+        if (audioCtx) {
+            try { audioCtx.close(); } catch {}
+            audioCtx = null;
+        }
+        leftoverByte = null;
+        btn.classList.remove('audio-on');
+        btn.querySelector('.label').textContent = '🔊 Activer le son';
+        btn.querySelector('.hint').textContent  = 'Web Audio (autoplay nécessite un clic)';
+        document.getElementById('audioStatus').textContent = 'son désactivé';
+        document.getElementById('audioStatus').classList.remove('on');
+    }
+
+    function handleChunk(uint8) {
+        // Concatène avec l'éventuel octet orphelin du chunk précédent (PCM = 2 octets/sample)
+        let bytes = uint8;
+        if (leftoverByte !== null) {
+            const merged = new Uint8Array(1 + uint8.length);
+            merged[0] = leftoverByte;
+            merged.set(uint8, 1);
+            bytes = merged;
+            leftoverByte = null;
+        }
+        if (bytes.length % 2 === 1) {
+            leftoverByte = bytes[bytes.length - 1];
+            bytes = bytes.subarray(0, bytes.length - 1);
+        }
+        if (bytes.length === 0) return;
+
+        // Copie nécessaire car Int16Array doit être 2-aligné
+        const aligned = new Uint8Array(bytes);  // copy
+        const samples = new Int16Array(aligned.buffer, aligned.byteOffset, aligned.byteLength / 2);
+
+        // Conversion int16 → float32 [-1, 1]
+        const f32 = new Float32Array(samples.length);
+        for (let i = 0; i < samples.length; i++) f32[i] = samples[i] / 32768;
+
+        const buf = audioCtx.createBuffer(1, f32.length, 16000);
+        buf.copyToChannel(f32, 0);
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf;
+        src.connect(audioCtx.destination);
+
+        // Si on est en retard, on resync (saute un peu)
+        const now = audioCtx.currentTime;
+        if (nextPlayTime < now) nextPlayTime = now + 0.05;
+
+        src.start(nextPlayTime);
+        nextPlayTime += buf.duration;
+    }
+
+    // ───── Commandes ─────
+    async function sendCmd(btn, name) {
+        btn.classList.add('active');
+        try {
+            const res = await fetch('/api/cmd/' + name, { method: 'POST' });
+            const data = await res.json();
+            toast(data.ok ? '✓ ' + name + ' envoyé' : '✗ ' + (data.error || 'fail'),
+                  data.ok ? 'ok' : 'err');
+        } catch (e) { toast('✗ ' + e.message, 'err'); }
+        setTimeout(() => btn.classList.remove('active'), 250);
+    }
+
+    let toastTimer;
+    function toast(msg, kind) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.className = 'show ' + kind;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+    }
+    </script>
+</body>
+</html>
+EOF
